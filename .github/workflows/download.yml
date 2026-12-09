@@ -57,6 +57,7 @@ jobs:
             exit 1
           fi
           echo "link=$LINK" >> "$GITHUB_OUTPUT"
+          echo "Gofile: $LINK" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish release with link
         env:
