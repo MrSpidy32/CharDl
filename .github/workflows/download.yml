@@ -1,0 +1,71 @@
+name: Download and upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'URL to download'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aria2 ffmpeg jq
+          sudo curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+          sudo chmod a+rx /usr/local/bin/yt-dlp
+
+      - name: Download
+        id: dl
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cd out
+          yt-dlp \
+            --downloader aria2c \
+            --downloader-args "aria2c:-x 16 -s 16 -k 1M" \
+            --merge-output-format mp4 \
+            --no-playlist \
+            -o "%(title).200B [%(id)s].%(ext)s" \
+            --print after_move:filepath \
+            "$URL" | tee ../path.txt
+          FILE=$(tail -n 1 ../path.txt)
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$FILE")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to Gofile (guest)
+        id: gofile
+        run: |
+          set -euo pipefail
+          FILE="${{ steps.dl.outputs.file }}"
+          SERVER=$(curl -s https://api.gofile.io/servers | jq -r '.data.servers[0].name')
+          RESP=$(curl -s -F "file=@${FILE}" "https://${SERVER}.gofile.io/contents/uploadfile")
+          echo "$RESP" | jq .
+          LINK=$(echo "$RESP" | jq -r '.data.downloadPage')
+          STATUS=$(echo "$RESP" | jq -r '.status')
+          if [ "$STATUS" != "ok" ] || [ -z "$LINK" ] || [ "$LINK" = "null" ]; then
+            echo "Gofile upload failed" >&2
+            exit 1
+          fi
+          echo "link=$LINK" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release with link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINK: ${{ steps.gofile.outputs.link }}
+          NAME: ${{ steps.dl.outputs.name }}
+          SOURCE_URL: ${{ inputs.url }}
+          TAG: dl-${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BODY=$(printf "Source: %s\n\nGofile: %s\n\nFile: %s\n" "$SOURCE_URL" "$LINK" "$NAME")
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Download $TAG" --notes "$BODY"
