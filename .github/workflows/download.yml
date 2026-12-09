@@ -15,12 +15,22 @@ jobs:
   download:
     runs-on: ubuntu-latest
     steps:
+      - name: Cache tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/chardl-tools
+          key: tools-${{ runner.os }}-v1
+
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y aria2 ffmpeg jq
-          sudo curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-          sudo chmod a+rx /usr/local/bin/yt-dlp
+          mkdir -p ~/.cache/chardl-tools
+          if [ ! -x ~/.cache/chardl-tools/yt-dlp ]; then
+            curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o ~/.cache/chardl-tools/yt-dlp
+            chmod a+rx ~/.cache/chardl-tools/yt-dlp
+          fi
+          sudo install -m 755 ~/.cache/chardl-tools/yt-dlp /usr/local/bin/yt-dlp
 
       - name: Download
         id: dl
@@ -31,8 +41,12 @@ jobs:
           mkdir -p out
           cd out
           yt-dlp \
+            --retries 5 \
+            --fragment-retries 5 \
+            --extractor-retries 5 \
+            --file-access-retries 5 \
             --downloader aria2c \
-            --downloader-args "aria2c:-x 16 -s 16 -k 1M" \
+            --downloader-args "aria2c:-x 16 -s 16 -k 1M --max-tries=5 --retry-wait=5" \
             --merge-output-format mp4 \
             --no-playlist \
             -o "%(title).200B [%(id)s].%(ext)s" \
